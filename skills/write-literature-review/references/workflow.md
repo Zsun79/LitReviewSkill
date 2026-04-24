@@ -1,145 +1,252 @@
-# Literature Review Workflow Reference
+# Iterative Literature Review Workflow
 
-## Scope Template
+## Intent
 
-Record these fields in `review_plan.md`:
+This workflow is optimized for topic-centered literature review, not one-shot keyword search. The goal is to keep expanding and screening until the relevant graph of papers stabilizes.
 
-- Research topic and synonyms.
-- Research questions.
-- Disciplines and subfields.
-- Time window.
-- Inclusion criteria.
-- Exclusion criteria.
-- Minimum evidence needed for inclusion.
-- Target writing style.
-- Output directory.
+Keep a separate running log at `logs/workflow_log.md` from the beginning of the review. This is not optional bookkeeping. It is the audit trail for what the agent actually did, what the agent found, and why the next decision was made.
 
-## Search Strategy
+For the expected log structure, use `references/workflow_logging.md`.
 
-Start broad, then expand. Use OpenAlex for metadata because it exposes works, abstracts, concepts, references, cited-by counts, related works, open-access locations, DOIs, authors, venues, and publication years. Use CORE to look for full text after candidate metadata exists.
+## Step 1: Draft Search Keywords
 
-Suggested query sets:
+Draft no more than 10 keywords from the user's topic.
 
-- Exact topic phrase.
-- Topic plus method synonyms.
-- Topic plus application/domain synonyms.
-- Topic plus key concept synonyms.
-- Topic plus known benchmark/dataset/system names.
+Guidelines:
 
-## API Notes
+- Prefer short noun phrases.
+- Include synonyms, method terms, and domain variants only when they materially increase recall.
+- Avoid full question sentences.
+- Avoid padding the list just to reach 10.
 
-OpenAlex:
+Good keyword list properties:
 
-- Use `https://api.openalex.org/works`.
-- Prefer `search=` for broad text search.
-- Use `filter=` for constraints such as year, type, OA status, cited-by count, and OpenAlex IDs.
-- Pass `mailto=` when possible for polite-pool behavior.
-- Use cursor pagination for larger searches.
+- High recall.
+- Low redundancy.
+- Faithful to the user's actual topic rather than a nearby trend.
 
-CORE:
+Log after this step:
 
-- Use CORE as a full-text discovery source after metadata search.
-- Prefer DOI search when DOI exists, then title search.
-- Respect API-key requirements and rate limits.
-- Store only links and extracted metadata unless the user's use case and licenses allow full-text storage.
+- the final keyword list
+- discarded keyword ideas if they materially affected the search strategy
+- why the final list is expected to give high recall
 
-## Candidate JSONL Schema
+## Step 2: Build the Seed Set
 
-Each candidate record should include:
+Use `scripts/lit_review_pipeline.py search`.
 
-```json
-{
-  "id": "openalex:W...",
-  "doi": "https://doi.org/...",
-  "title": "...",
-  "year": 2025,
-  "authors": ["..."],
-  "venue": "...",
-  "abstract": "...",
-  "concepts": ["..."],
-  "keywords": ["..."],
-  "open_access": {"is_oa": true, "oa_url": "..."},
-  "referenced_works": ["https://openalex.org/W..."],
-  "related_works": ["https://openalex.org/W..."],
-  "source_stage": "seed|backward|forward|similar|core-fulltext",
-  "source_query": "...",
-  "parent_id": "openalex:W...",
-  "screening": {"status": "unscreened", "reason": ""}
-}
-```
+The intended query behavior is:
 
-## Screening Prompt
+- search OpenAlex works
+- constrain matching to title and abstract
+- keep the union across all drafted keywords
+- retain metadata needed for later expansion and ranking
 
-Use this prompt after deduplication:
+Operational notes:
+
+- `--openalex-api-key` is recommended for reliable OpenAlex usage.
+- `--email` is recommended for contactability and courteous API usage.
+- Save the drafted keywords in `search/seed_keywords.json`.
+- Save the initial result set in `search/seed_candidates.jsonl`.
+
+Log after this step:
+
+- exact search command or parameter pattern used
+- number of seed records retrieved
+- any year or scope filters applied
+- any API failure, retry, or limitation encountered
+
+## Step 3: Expand by Backward and Forward Citations
+
+Use `scripts/lit_review_pipeline.py expand`.
+
+Expansion behavior:
+
+- backward: include all works referenced by each filtered frontier paper
+- forward: include all works that cite each filtered frontier paper
+- keep only title-and-abstract level metadata at this stage
+
+Important:
+
+- Expansion is driven from `screening/filtered_candidates.jsonl`, not from every candidate ever seen.
+- New records should land in `screening/screening_queue.jsonl`.
+- Already visited titles should be blocked by `screening/visited_titles.jsonl`.
+
+Log after each expansion round:
+
+- which filtered frontier file was used
+- how many backward candidates were added
+- how many forward candidates were added
+- how many duplicates or already-visited titles were removed
+- how many new records entered the screening queue
+
+## Step 4: Deduplicate
+
+Use `scripts/lit_review_pipeline.py dedupe` when needed, though `search` and `expand` already deduplicate their outputs.
+
+Deduplication priority:
+
+1. DOI
+2. normalized title
+3. metadata enrichment from duplicates, when present
+
+The objective is a unique article list, not a perfect entity-resolution system.
+
+Log after deduplication:
+
+- input count
+- output unique count
+- approximate number removed as duplicates
+- any obvious data-quality problems discovered
+
+## Step 5: Screen with the LLM
+
+At this stage, only use title and abstract.
+
+The LLM should:
+
+- review every record in `screening/screening_queue.jsonl`
+- keep only papers relevant to the review scope
+- update or produce `screening/filtered_candidates.jsonl`
+- preserve a separate visited-title memory through `screening/visited_titles.jsonl`
+
+Suggested screening prompt:
 
 ```text
-Given the review scope and candidate metadata, classify each paper as include, exclude, or maybe.
-Use the inclusion/exclusion criteria exactly. For every exclude/maybe, write a concise reason.
-Preserve the candidate ID. Do not cite or rely on any paper not present in the candidate table.
+You are screening candidate papers for a literature review.
+Use only the review scope, title, and abstract.
+For each paper, classify it as include or exclude.
+Include papers that are clearly relevant or plausibly important to the topic.
+Exclude only when the mismatch is clear.
+Do not rely on outside knowledge not present in the candidate metadata.
 ```
 
-Typical exclusion reasons:
+When to stop:
 
-- Out of topic.
-- Wrong population/domain.
-- Wrong publication type.
-- Superseded by extended version.
-- Insufficient scholarly evidence.
-- Non-English full text if the user requires English-only review.
-- Metadata too sparse to judge.
+- no new records appear in `screening/screening_queue.jsonl`, or
+- a new round adds records but none survive screening
 
-## Subarea Classification Prompt
+This is the saturation condition for the iterative search loop.
 
-```text
-Cluster included papers into a small taxonomy of subareas. Prefer 4-8 subareas unless the corpus is tiny or very large.
-Name each subarea as a research theme, not as a keyword bucket.
-For every paper, assign one primary subarea and optional secondary subareas.
-Explain the evidence for the assignment using title, abstract, concepts, methods, datasets, venue, and citation neighborhood.
-```
+Log after each screening round:
 
-## Knowledge Graph Schema
+- queue size reviewed
+- number included
+- number excluded
+- common exclusion patterns
+- notable borderline or difficult calls
 
-Use these node types:
+## Step 6: Rank the Final Filtered Set
 
-- `paper`: one included reference.
-- `concept`: theory, construct, task, method, dataset, metric, tool, domain, phenomenon.
-- `claim`: a synthesized claim supported by papers.
-- `gap`: limitation or open problem.
+Use `scripts/lit_review_pipeline.py rank`.
 
-Use these edge types:
+The ranking is heuristic and should support prioritization, not replace scholarly judgment.
 
-- `supports`: paper to claim.
-- `uses`: paper to method/dataset/metric/tool.
-- `studies`: paper to concept/domain/phenomenon.
-- `contrasts_with`: claim to claim or paper to paper.
-- `extends`: paper to paper or concept to concept.
-- `has_gap`: paper or claim to gap.
+Current ranking signals:
 
-Every non-paper node must include at least one `source_papers` entry. Every claim/gap must be traceable to included references.
+- citation count
+- source or publisher presence
+- author count
 
-## Writing Plan
+Use the rank to decide:
 
-Use this structure unless the user requests another:
+- which papers are core references
+- which papers deserve full-text reading first
+- which papers are likely background rather than central evidence
 
-1. Title.
-2. Abstract or executive summary.
-3. Introduction and motivation.
-4. Search and selection protocol.
-5. Taxonomy of subareas.
-6. Thematic synthesis by subarea.
-7. Cross-cutting comparison.
-8. Knowledge graph synthesis.
-9. Gaps and future directions.
-10. Conclusion.
-11. References.
+Log after ranking:
 
-## Quality Bar
+- final filtered set size
+- top-ranked papers selected for deeper reading
+- any ranking caveats or adjustments made by judgment
 
-Before finalizing:
+## Step 7: Read Up to 30 Full Texts
 
-- Verify every citation appears in the included reference list.
-- Verify every reference in the list is cited or explain why it is background-only.
-- Check that the graph contains no concept, claim, or gap without source papers.
-- Distinguish primary findings from the reviewer's synthesis.
-- Avoid fabricated page numbers, quotes, DOIs, venues, and publication years.
-- State search limits and likely blind spots.
+Use `scripts/lit_review_pipeline.py fulltext`.
+
+Rules:
+
+- inspect no more than 30 full texts unless the user explicitly asks for more
+- prioritize top-ranked papers
+- be honest about access gaps
+- summarize only the concepts, claims, methods, and limitations most relevant to the user's topic
+
+This stage converts the filtered metadata set into a grounded reference list.
+
+Log after full-text reading:
+
+- which papers were actually accessed
+- which papers were unavailable
+- the main concepts, methods, claims, or limitations extracted
+- any papers dropped or deprioritized after deeper reading
+
+## Step 8: Build the Knowledge Graph
+
+Produce two layers:
+
+1. `graph/knowledge_graph.md`
+2. `graph/knowledge_graph.json`
+
+The text version should be readable by a human reviewer and should explicitly connect:
+
+- concepts
+- methods
+- datasets
+- claims
+- limitations
+- gaps
+- supporting reference IDs
+
+The structured JSON should be suitable for downstream visualization.
+
+Log after graph construction:
+
+- number of paper nodes
+- number of concept nodes
+- number of edges
+- the most central concepts or clusters
+
+## Step 9: Write the Literature Review
+
+Use `references/review_writing.md`.
+
+The review must:
+
+- cite only the final included references
+- distinguish evidence from synthesis
+- organize by themes, mechanisms, evidence, and disagreements
+- explicitly state limits and blind spots
+
+After the markdown draft in `review/literature_review.md` is ready, render the root delivery file `literature_review.pdf` with `scripts/lit_review_pipeline.py render-review`.
+
+Log after writing:
+
+- which sections were completed
+- which claims required the strongest evidence
+- unresolved weaknesses or missing evidence
+- final corpus size cited in the review
+
+## Expected Workspace Files
+
+- `literature_review.pdf`
+- `references.md`
+- `knowledge_graph.png`
+- `plan/review_plan.md`
+- `logs/workflow_log.md`
+- `search/seed_keywords.json`
+- `search/seed_candidates.jsonl`
+- `search/candidates.jsonl`
+- `search/deduped_candidates.jsonl`
+- `expansion/expanded_candidates.jsonl`
+- `screening/screening_queue.jsonl`
+- `screening/visited_titles.jsonl`
+- `screening/filtered_candidates.jsonl`
+- `screening/screening_log.csv`
+- `references/ranked_references.jsonl`
+- `references/ranked_references.md`
+- `references/references.md`
+- `fulltext/fulltext_hits.json`
+- `review/literature_review.md`
+- `graph/knowledge_graph.md`
+- `graph/knowledge_graph.json`
+- `graph/knowledge_graph.dot`

@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
+import subprocess
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -37,6 +39,10 @@ def iter_jsonl(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def workspace_path(workspace: Path, *parts: str) -> Path:
+    return workspace.joinpath(*parts)
+
+
 def stable_ref_id(index: int) -> str:
     return f"R{index:04d}"
 
@@ -45,7 +51,10 @@ def included_rows(workspace: Path) -> list[dict[str, Any]]:
     included_path = workspace / "included_references.jsonl"
     if included_path.exists():
         return iter_jsonl(included_path)
-    rows = iter_jsonl(workspace / "deduped_candidates.jsonl")
+    filtered_path = workspace_path(workspace, "screening", "filtered_candidates.jsonl")
+    if filtered_path.exists():
+        return iter_jsonl(filtered_path)
+    rows = iter_jsonl(workspace_path(workspace, "search", "deduped_candidates.jsonl"))
     return [row for row in rows if (row.get("screening") or {}).get("status") == "include"]
 
 
@@ -93,12 +102,12 @@ def build_graph(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return {"nodes": nodes, "edges": edges}
 
 
-def write_references_by_subarea(workspace: Path, rows: list[dict[str, Any]]) -> None:
+def write_references(workspace: Path, rows: list[dict[str, Any]]) -> None:
     by_subarea: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
         subarea = row.get("subarea") or row.get("primary_subarea") or "Unclassified"
         by_subarea[subarea].append(row)
-    lines = ["# References by Subarea", ""]
+    lines = ["# References", ""]
     for subarea, items in sorted(by_subarea.items()):
         lines.extend([f"## {subarea}", ""])
         for row in items:
@@ -110,7 +119,11 @@ def write_references_by_subarea(workspace: Path, rows: list[dict[str, Any]]) -> 
             doi = row.get("doi") or row.get("id") or ""
             lines.append(f"- [{row.get('ref_id')}] {authors}{suffix} ({year}). {title}. {venue}. {doi}".strip())
         lines.append("")
-    (workspace / "references_by_subarea.md").write_text("\n".join(lines), encoding="utf-8")
+    content = "\n".join(lines) + "\n"
+    (workspace / "references.md").write_text(content, encoding="utf-8")
+    references_dir = workspace_path(workspace, "references")
+    references_dir.mkdir(parents=True, exist_ok=True)
+    (references_dir / "references.md").write_text(content, encoding="utf-8")
 
 
 def write_graph_markdown(workspace: Path, graph: dict[str, Any]) -> None:
@@ -121,7 +134,52 @@ def write_graph_markdown(workspace: Path, graph: dict[str, Any]) -> None:
         refs = ", ".join(node.get("source_papers", []))
         lines.append(f"- **{node['label']}**: {refs}")
     lines.extend(["", "## Edge Types", "", "- `studies`: paper discusses or uses a concept."])
-    (workspace / "knowledge_graph.md").write_text("\n".join(lines), encoding="utf-8")
+    graph_dir = workspace_path(workspace, "graph")
+    graph_dir.mkdir(parents=True, exist_ok=True)
+    (graph_dir / "knowledge_graph.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def write_graph_dot(workspace: Path, graph: dict[str, Any]) -> Path:
+    graph_dir = workspace_path(workspace, "graph")
+    graph_dir.mkdir(parents=True, exist_ok=True)
+    dot_path = graph_dir / "knowledge_graph.dot"
+    concept_nodes = [node for node in graph["nodes"] if node["type"] == "concept"]
+    active_concepts = {node["id"]: node for node in concept_nodes[:50]}
+    active_papers = {
+        edge["source"]
+        for edge in graph["edges"]
+        if edge.get("target") in active_concepts and edge.get("source", "").startswith("R")
+    }
+    paper_lookup = {
+        node["id"]: node for node in graph["nodes"] if node["type"] == "paper" and node["id"] in active_papers
+    }
+    lines = [
+        "digraph KnowledgeGraph {",
+        '  rankdir=LR;',
+        '  graph [bgcolor="white"];',
+        '  node [fontname="Helvetica"];',
+        '  edge [color="#7a8a99"];',
+    ]
+    for node in paper_lookup.values():
+        label = (node.get("label") or node["id"]).replace('"', '\\"')
+        lines.append(f'  "{node["id"]}" [label="{label}", shape=box, style="rounded,filled", fillcolor="#dbeafe"];')
+    for node in active_concepts.values():
+        label = (node.get("label") or node["id"]).replace('"', '\\"')
+        lines.append(f'  "{node["id"]}" [label="{label}", shape=ellipse, style="filled", fillcolor="#dcfce7"];')
+    for edge in graph["edges"]:
+        if edge.get("source") in paper_lookup and edge.get("target") in active_concepts:
+            lines.append(f'  "{edge["source"]}" -> "{edge["target"]}";')
+    lines.append("}")
+    dot_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return dot_path
+
+
+def render_graph_png(workspace: Path, dot_path: Path) -> None:
+    output_path = workspace / "knowledge_graph.png"
+    dot_binary = shutil.which("dot")
+    if not dot_binary:
+        raise RuntimeError("Graphviz 'dot' is required to render knowledge_graph.png")
+    subprocess.run([dot_binary, "-Tpng", str(dot_path), "-o", str(output_path)], check=True)
 
 
 def main() -> None:
@@ -131,9 +189,13 @@ def main() -> None:
     workspace = Path(args.workspace)
     rows = included_rows(workspace)
     graph = build_graph(rows)
-    (workspace / "knowledge_graph.json").write_text(json.dumps(graph, indent=2, ensure_ascii=False), encoding="utf-8")
-    write_references_by_subarea(workspace, rows)
+    graph_dir = workspace_path(workspace, "graph")
+    graph_dir.mkdir(parents=True, exist_ok=True)
+    (graph_dir / "knowledge_graph.json").write_text(json.dumps(graph, indent=2, ensure_ascii=False), encoding="utf-8")
+    write_references(workspace, rows)
     write_graph_markdown(workspace, graph)
+    dot_path = write_graph_dot(workspace, graph)
+    render_graph_png(workspace, dot_path)
     print(f"wrote graph with {len(graph['nodes'])} nodes and {len(graph['edges'])} edges")
 
 
