@@ -8,6 +8,41 @@ Keep a separate running log at `logs/workflow_log.md` from the beginning of the 
 
 For the expected log structure, use `references/workflow_logging.md`.
 
+## Step 0: Clarify Scope
+
+Before searching, define the review scope and write it to `plan/review_plan.md`.
+
+Record:
+
+- topic
+- research questions
+- target field, venue, or domain if known
+- time window, if constrained
+- inclusion criteria
+- exclusion criteria
+- desired review type
+- output directory or workspace path
+
+Also clarify which citation format the user wants for the final review.
+
+Supported options:
+
+- APA
+- MLA
+- Chicago Author-Date
+- Harvard
+- IEEE
+- Vancouver
+
+If the user does not choose one of these supported formats, default to APA.
+
+Log after this step:
+
+- scope assumptions
+- chosen citation format, or that APA was selected as the default
+- any missing constraints supplied by judgment rather than the user
+- the practical search boundary implied by the scope
+
 ## Step 1: Draft Search Keywords
 
 Draft no more than 10 keywords from the user's topic.
@@ -187,6 +222,13 @@ Produce two layers:
 1. `graph/knowledge_graph.md`
 2. `graph/knowledge_graph.json`
 
+Then build the rendered graph artifact with:
+
+```bash
+python /path/to/write-literature-review/scripts/build_knowledge_graph.py \
+  --workspace review_workspace
+```
+
 The text version should be readable by a human reviewer and should explicitly connect:
 
 - concepts
@@ -217,6 +259,8 @@ The review must:
 - organize by themes, mechanisms, evidence, and disagreements
 - explicitly state limits and blind spots
 
+Use the citation format selected in Step 0. If no supported format was chosen, use APA. Follow the examples in `references/citation format/`.
+
 After the markdown draft in `review/literature_review.md` is ready, render the root delivery file `literature_review.pdf` with `scripts/lit_review_pipeline.py render-review`.
 
 Log after writing:
@@ -244,9 +288,16 @@ Log after writing:
 - `screening/screening_log.csv`
 - `references/ranked_references.jsonl`
 - `references/ranked_references.md`
-- `references/references.md`
 - `fulltext/fulltext_hits.json`
 - `review/literature_review.md`
 - `graph/knowledge_graph.md`
 - `graph/knowledge_graph.json`
 - `graph/knowledge_graph.dot`
+
+## Iteration Rules
+
+- Use `screening/screening_queue.jsonl` as the next batch to screen.
+- Use `screening/filtered_candidates.jsonl` as the current relevant frontier and cumulative included set for expansion.
+- Keep `screening/visited_titles.jsonl` as the visited-title boundary across all rounds.
+- Do not cite or rely on papers outside the final filtered set.
+- Stop expansion when a new round produces no newly relevant papers.

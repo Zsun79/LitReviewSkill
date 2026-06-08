@@ -13,6 +13,8 @@ The final review should be grounded in the included references only.
 - Prefer thematic synthesis over one-paper-at-a-time summaries.
 - State uncertainty, disagreement, and missing evidence explicitly.
 - Do not fabricate quotes, page numbers, venue facts, or empirical claims.
+- Use the citation format selected during workflow setup. Supported options are `APA`, `MLA`, `Chicago Author-Date`, `Harvard`, `IEEE`, and `Vancouver`. If the user does not choose one of these supported formats, use `APA`.
+- Follow the examples in `references/citation format/`.
 
 ## Suggested Files
 

@@ -73,7 +73,30 @@ For best results, provide:
 - Time window
 - Inclusion and exclusion criteria
 - Desired review style, such as narrative review, systematic review, survey, or related work section
+- Desired citation format, such as APA or IEEE
 - Whether CORE full-text lookup should use an API key
+
+If no supported citation format is chosen, the skill defaults to `APA`.
+
+## Citation Formats
+
+The skill currently includes templates for these citation formats:
+
+- `APA`
+- `MLA`
+- `Chicago Author-Date`
+- `Harvard`
+- `IEEE`
+- `Vancouver`
+
+The agent uses these templates to format both in-text citations and the final references section.
+
+You can add a new citation format by creating a new Markdown template in `skills/write-literature-review/references/citation format/`. Each template should include:
+
+- a pseudo paragraph showing the in-text citation style
+- a separate references section in the same format
+
+After adding a new template file, update the workflow or writing guidance if you want the new format to be treated as an explicitly supported option by default.
 
 ## Skill Layout
 
@@ -83,6 +106,13 @@ skills/write-literature-review/
 ├── agents/
 │   └── openai.yaml
 ├── references/
+│   ├── citation format/
+│   │   ├── APA.md
+│   │   ├── Chicago Author-Date.md
+│   │   ├── Harvard.md
+│   │   ├── IEEE.md
+│   │   ├── MLA.md
+│   │   └── Vancouver.md
 │   ├── review_writing.md
 │   ├── workflow.md
 │   └── workflow_logging.md
@@ -91,7 +121,7 @@ skills/write-literature-review/
     └── lit_review_pipeline.py
 ```
 
-`SKILL.md` is the agent-facing entry point. `references/` contains the detailed workflow, logging, and writing guidance. `scripts/` contains the local utilities for search, expansion, ranking, graph generation, and PDF rendering.
+`SKILL.md` is the agent-facing entry point. `references/` contains the detailed workflow, logging, writing guidance, and citation-format templates. `scripts/` contains the local utilities for search, expansion, ranking, graph generation, and PDF rendering.
 
 ## Script Examples
 
