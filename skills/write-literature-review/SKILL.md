@@ -13,82 +13,19 @@ Keep a separate execution log throughout the whole workflow at `logs/workflow_lo
 
 ## Workflow
 
-1. Clarify the review scope and record it in `plan/review_plan.md`: topic, research questions, target field or venue, time window, inclusion criteria, exclusion criteria, desired review type, and output directory. Log the scope assumptions and planning decisions in `logs/workflow_log.md`.
-2. Draft no more than 10 search keywords from the user's topic. Prefer short, high-recall phrases rather than full sentence queries. Save them in `search/seed_keywords.json` through the search command, and log the keyword set plus why those terms were chosen.
-3. Build the seed set by searching OpenAlex for papers whose title and abstract match at least one keyword:
+Use `references/workflow.md` as the authoritative workflow.
 
-   ```bash
-   python /path/to/write-literature-review/scripts/lit_review_pipeline.py search \
-     --out review_workspace \
-     --keyword "KEYWORD 1" \
-     --keyword "KEYWORD 2" \
-     --email you@example.com \
-     --openalex-api-key "$OPENALEX_API_KEY"
-   ```
+At a high level, the agent should:
 
-4. Screen the seed set by title and abstract only. Keep a filtered file named `screening/filtered_candidates.jsonl`. Exclude off-topic records and record concise reasons when practical. Log how many papers were screened, how many were kept, common exclusion reasons, and any borderline decisions.
-5. Expand the filtered frontier by backward and forward citations:
+1. Clarify scope, confirm the citation format, and record the setup in `plan/review_plan.md`.
+2. Draft up to 10 search keywords and save them in `search/seed_keywords.json`.
+3. Build a seed set with `scripts/lit_review_pipeline.py search`.
+4. Screen by title and abstract, then iteratively expand and rescreen until saturation.
+5. Rank the final filtered set and inspect up to 30 full texts.
+6. Build the knowledge graph artifacts.
+7. Write `review/literature_review.md`, render the final deliverables, and finalize `logs/workflow_log.md`.
 
-   ```bash
-     python /path/to/write-literature-review/scripts/lit_review_pipeline.py expand \
-     --workspace review_workspace \
-     --input screening/filtered_candidates.jsonl \
-     --email you@example.com \
-     --openalex-api-key "$OPENALEX_API_KEY"
-   ```
-
-   This expansion uses:
-   - backward citations: all works referenced by the filtered frontier
-   - forward citations: all works that cite the filtered frontier
-
-6. Deduplicate by script and screen the new queue by title and abstract only. The script maintains `screening/visited_titles.jsonl` so already-seen titles are not re-screened. Repeat Step 5 and this screening step until `screening/screening_queue.jsonl` becomes empty or yields no newly relevant papers. For every iteration, append a short round summary to `logs/workflow_log.md`.
-7. Rank the final filtered set by transparent metadata signals, emphasizing citation count while also considering source or publisher presence and author count:
-
-   ```bash
-     python /path/to/write-literature-review/scripts/lit_review_pipeline.py rank \
-     --workspace review_workspace \
-     --input screening/filtered_candidates.jsonl
-   ```
-
-   Treat the rank as a heuristic, not as proof of scientific quality.
-
-8. Deepen into the ranked set. Try to retrieve and inspect no more than 30 full texts from the top-ranked papers:
-
-   ```bash
-     python /path/to/write-literature-review/scripts/lit_review_pipeline.py fulltext \
-     --workspace review_workspace \
-     --input references/ranked_references.jsonl \
-     --core-api-key "$CORE_API_KEY" \
-     --limit 30
-   ```
-
-   Read and summarize only the concepts most relevant to the user's topic. Do not pretend to have read unavailable papers. Log which papers were actually accessed, which were unavailable, and the main concepts extracted from each read.
-
-9. Build the knowledge graph in two layers:
-   - first write a text version that connects concepts, claims, methods, gaps, and references
-   - then build the structured graph artifact:
-
-   ```bash
-   python /path/to/write-literature-review/scripts/build_knowledge_graph.py \
-     --workspace review_workspace
-   ```
-
-10. Write the final literature review markdown in `review/literature_review.md`, then render the root deliverable PDF:
-
-   ```bash
-   python /path/to/write-literature-review/scripts/lit_review_pipeline.py render-review \
-     --workspace review_workspace
-   ```
-
-11. Finalize `logs/workflow_log.md` with a concise end summary: total search rounds, total screened papers, final included set size, full texts actually read, major themes found, and known blind spots or limitations.
-
-## Iteration Rules
-
-- Use `screening/screening_queue.jsonl` as the next batch to screen.
-- Use `screening/filtered_candidates.jsonl` as the current relevant frontier and cumulative included set for expansion.
-- Keep `screening/visited_titles.jsonl` as the visited-title boundary across all rounds.
-- Do not cite or rely on papers outside the final filtered set.
-- Stop expansion when a new round produces no newly relevant papers.
+When there is any ambiguity about step order, stopping conditions, screening rules, or expected intermediate files, defer to `references/workflow.md`.
 
 ## Workspace Layout
 
@@ -166,3 +103,4 @@ Read these files before running a substantial review:
 - `references/workflow.md`: detailed iterative search, screening, and ranking rules.
 - `references/workflow_logging.md`: format and expectations for the step-by-step workflow log.
 - `references/review_writing.md`: template and instructions for the final literature review article.
+- `references/citation format/`: style examples for common in-text citation and reference-list formats.
